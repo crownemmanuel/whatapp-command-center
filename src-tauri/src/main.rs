@@ -368,7 +368,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .expect("tray item lock") = Some(second_screen);
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("WhatsApp Command Center")
+        .tooltip("Whatapp Command Center")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
