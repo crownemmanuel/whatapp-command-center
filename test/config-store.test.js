@@ -23,3 +23,17 @@ test("config paths honor WACC_DATA_DIR", async () => {
     await fs.rm(tempDir, { recursive: true, force: true })
   }
 })
+
+test("desktop app settings default off and normalize", async () => {
+  const store = await import("../src/config-store.js")
+  const defaults = store.defaultConfig()
+  assert.equal(defaults.minimizeToTray, false)
+  assert.equal(defaults.secondScreenEnabled, false)
+  assert.equal(defaults.secondScreenMonitor, "")
+
+  const config = store.normalizeConfig({ minimizeToTray: 1, secondScreenEnabled: "yes", secondScreenMonitor: "  LG  " })
+  assert.equal(config.minimizeToTray, true)
+  assert.equal(config.secondScreenEnabled, true)
+  assert.equal(config.secondScreenMonitor, "LG")
+  assert.equal(store.normalizeConfig({ secondScreenMonitor: 7 }).secondScreenMonitor, "")
+})

@@ -1,3 +1,4 @@
+import fs from "node:fs/promises"
 import { exec } from "node:child_process"
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
 import pino from "pino"
@@ -41,6 +42,8 @@ export async function startCommandCenter(options = {}) {
   const port = Number(options.port ?? process.env.WACC_PORT ?? config.dashboardPort)
   const openDashboard = options.openDashboard ?? (!desktop && config.openDashboardOnStart)
   let setupPromise = null
+  let setupController = null
+  let setupGeneration = 0
 
   const restoreEnv = () => {
     if (!options.dataDir) return
@@ -93,6 +96,13 @@ export async function startCommandCenter(options = {}) {
     hasGroupPin: Boolean(config.groupPinHash),
     messageFontSize: config.messageFontSize,
     showImages: config.showImages,
+    desktopApp: desktop,
+    minimizeToTray: config.minimizeToTray,
+    secondScreenEnabled: config.secondScreenEnabled,
+    secondScreenMonitor: config.secondScreenMonitor,
+    screens: [],
+    secondScreenOpen: false,
+    mainFullscreen: false,
     messages: [],
   }
 
@@ -100,7 +110,16 @@ export async function startCommandCenter(options = {}) {
 
   const emit = (event) => {
     if (options.onEvent) options.onEvent(event)
-    if (dashboard && event.type !== "ready") dashboard.broadcast(event)
+    if (dashboard && !SHELL_ONLY_EVENTS.has(event.type)) dashboard.broadcast(event)
+  }
+
+  const emitDesktopSettings = () => {
+    emit({
+      type: "desktop-settings",
+      minimizeToTray: config.minimizeToTray,
+      secondScreenEnabled: config.secondScreenEnabled,
+      secondScreenMonitor: config.secondScreenMonitor,
+    })
   }
 
   const updateSetup = (patch) => {
@@ -122,19 +141,24 @@ export async function startCommandCenter(options = {}) {
     state.hasGroupPin = Boolean(config.groupPinHash)
     state.messageFontSize = config.messageFontSize
     state.showImages = config.showImages
+    state.minimizeToTray = config.minimizeToTray
+    state.secondScreenEnabled = config.secondScreenEnabled
+    state.secondScreenMonitor = config.secondScreenMonitor
     state.watchedGroups = config.watchedGroups
     watchedById = new Map(config.watchedGroups.map((group) => [group.id, group.name]))
   }
 
   async function refreshGroups() {
+    const generation = setupGeneration
     updateSetup({ setupPhase: "fetching_groups", error: "" })
-    const groups = await services.listWhatsAppGroups({ sessionDir })
+    const groups = bridge?.listGroups ? await bridge.listGroups() : await services.listWhatsAppGroups({ sessionDir })
+    if (generation !== setupGeneration) return { knownGroups: [], watchedGroups: [] }
     const next = await saveConfig(normalizeConfig({
       ...config,
       knownGroups: mergeGroups(config.knownGroups, groups),
     }))
     applyConfigToState(next)
-    updateSetup({ setupPhase: "groups_ready", onboardingRequired: true, error: "" })
+    updateSetup({ setupPhase: "groups_ready", error: "" })
     emit({ type: "groups-updated", payload: { knownGroups: state.knownGroups, watchedGroups: state.watchedGroups } })
     return { knownGroups: state.knownGroups, watchedGroups: state.watchedGroups }
   }
@@ -144,20 +168,25 @@ export async function startCommandCenter(options = {}) {
     setupPromise = (async () => {
       try {
         if (resetSession) await services.resetWhatsAppSession(sessionDir)
-        updateSetup({ onboardingRequired: true, setupPhase: "waiting_for_qr", error: "" })
+        setupController = new AbortController()
+        const generation = setupGeneration
+        updateSetup({ onboardingRequired: true, setupPhase: "waiting_for_qr", qrAvailable: false, error: "" })
         await services.setupWhatsAppSession({
           sessionDir,
           qrFilePath: qrPath,
           printQr: false,
+          signal: setupController.signal,
           onQr: async () => {
+            if (generation !== setupGeneration) return
             updateSetup({ onboardingRequired: true, setupPhase: "waiting_for_scan", qrAvailable: true, error: "" })
             emit({ type: "qr-updated", payload: { url: "/api/setup/qr.png" } })
           },
         })
-        updateSetup({ setupPhase: "connected", error: "" })
+        if (generation !== setupGeneration) return
+        updateSetup({ setupPhase: "connected", qrAvailable: false, error: "" })
         return await refreshGroups()
       } catch (error) {
-        updateSetup({ setupPhase: "error", error: errorMessage(error) })
+        if (!setupController?.signal.aborted) updateSetup({ setupPhase: "error", error: errorMessage(error) })
         throw error
       } finally {
         setupPromise = null
@@ -175,6 +204,7 @@ export async function startCommandCenter(options = {}) {
 
   async function startBridgeIfNeeded({ waitUntilReady = false } = {}) {
     if (bridge || !state.watchedGroups.length) return
+    const generation = setupGeneration
     bridge = new services.WhatsAppBridge({
       sessionDir,
       mediaDir,
@@ -183,6 +213,7 @@ export async function startCommandCenter(options = {}) {
         if (dashboard) dashboard.broadcast({ type: "state", payload: { ...state } })
       },
       onMessage: (incoming) => {
+        if (generation !== setupGeneration) return
         if (!watchedById.has(incoming.chatId)) return
 
         const message = {
@@ -193,10 +224,6 @@ export async function startCommandCenter(options = {}) {
         state.knownGroups = mergeGroups(state.knownGroups, [{ id: incoming.chatId, name: message.groupName }])
 
         void dispatchWebhooks(message)
-
-        if (!messageMatchesFilter(message, state)) {
-          return
-        }
 
         state.messages = [...state.messages, message].slice(-500)
         dashboard.broadcast({
@@ -235,6 +262,7 @@ export async function startCommandCenter(options = {}) {
     mediaDir,
     qrPath,
     getState: () => ({ ...state }),
+    verifyGroupPin: (pin) => Boolean(config.groupPinHash) && verifyPin(pin, config.groupPinHash),
     getDesktopStatus: () => ({
       ...setupState,
       onboardingRequired: setupState.onboardingRequired || (desktop && !state.connected),
@@ -244,7 +272,7 @@ export async function startCommandCenter(options = {}) {
       dashboardUrl: dashboard?.url || "",
     }),
     onRefreshGroups: async (incoming = {}) => {
-      if (config.groupPinHash && !verifyPin(String(incoming.pin || "").trim(), config.groupPinHash)) {
+      if (!config.groupPinHash || !verifyPin(String(incoming.pin || "").trim(), config.groupPinHash)) {
         throw forbidden("PIN required to refresh groups")
       }
       return refreshGroups()
@@ -253,6 +281,7 @@ export async function startCommandCenter(options = {}) {
       if (config.groupPinHash && !verifyPin(String(incoming.groupPinAuth || "").trim(), config.groupPinHash)) {
         throw forbidden("PIN required to update groups")
       }
+      if (!config.groupPinHash) throw badRequest("Create a PIN before selecting groups")
       const watchedGroups = Array.isArray(incoming.watchedGroups) ? incoming.watchedGroups : []
       const next = await saveConfig(normalizeConfig({
         ...config,
@@ -284,21 +313,32 @@ export async function startCommandCenter(options = {}) {
       return { ok: true, ...setupState }
     },
     onForgotPin: async () => {
+      setupGeneration += 1
+      setupController?.abort()
+      if (setupPromise) await setupPromise.catch(() => {})
+      try { if (bridge?.logout) await bridge.logout() } catch (error) { LOG.warn({ err: error }, "Remote logout unavailable; clearing local credentials") }
       await stopBridge()
       await services.resetWhatsAppSession(sessionDir)
+      await fs.rm(mediaDir, { recursive: true, force: true })
+      await fs.rm(qrPath, { force: true })
+      state.messages = []
       const next = await saveConfig(normalizeConfig({
         ...config,
         watchedGroups: [],
         groupPinHash: "",
+        knownGroups: [],
+        groupKeywords: {},
+        webhooks: [],
       }))
       applyConfigToState(next)
       updateSetup({ onboardingRequired: true, setupPhase: "logged_out", qrAvailable: false, error: "" })
+      dashboard.broadcast({ type: "state", payload: { ...state } })
       void beginWebSetup({ resetSession: false })
       return { ok: true, ...setupState }
     },
     onUnlockGroups: async (incoming) => {
       const pin = typeof incoming?.pin === "string" ? incoming.pin.trim() : ""
-      if (config.groupPinHash && !verifyPin(pin, config.groupPinHash)) {
+      if (!config.groupPinHash || !verifyPin(pin, config.groupPinHash)) {
         const error = new Error("Invalid PIN")
         error.statusCode = 403
         throw error
@@ -327,19 +367,15 @@ export async function startCommandCenter(options = {}) {
         throw forbidden("PIN required to update groups")
       }
 
+      if (config.groupPinHash && !verifyPin(pinAuth || pinCurrent, config.groupPinHash)) {
+        throw forbidden("Unlock with your PIN before changing settings")
+      }
+      if (!config.groupPinHash && !wantsPinChange) throw badRequest("Create a PIN first")
+      const patch = Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined))
       const next = normalizeConfig({
         ...config,
-        knownGroups: mergeGroups(config.knownGroups, incoming.knownGroups, incoming.watchedGroups),
-        keywordMode: incoming.keywordMode,
-        keywords: incoming.keywords,
-        pulseEnabled: incoming.pulseEnabled,
-        pulseMode: incoming.pulseMode,
-        pulseKeywords: incoming.pulseKeywords,
-        flashMode: incoming.pulseMode === "keywords" ? "keywords" : "all",
-        groupKeywords: incoming.groupKeywords,
-        webhooks: incoming.webhooks,
-        messageFontSize: incoming.messageFontSize,
-        showImages: incoming.showImages,
+        ...Object.fromEntries(['keywordMode', 'keywords', 'pulseEnabled', 'pulseMode', 'pulseKeywords', 'groupKeywords', 'webhooks', 'messageFontSize', 'showImages', 'minimizeToTray', 'secondScreenEnabled', 'secondScreenMonitor'].filter(key => key in patch).map(key => [key, patch[key]])),
+        knownGroups: mergeGroups(config.knownGroups, incoming.watchedGroups),
         groupPinHash: wantsPinChange
           ? (pinNewRaw ? hashPin(pinNewRaw) : "")
           : config.groupPinHash,
@@ -349,11 +385,7 @@ export async function startCommandCenter(options = {}) {
       })
 
       applyConfigToState(await saveConfig(next))
-      if (state.keywordMode === "keywords") {
-        state.messages = state.messages.filter((message) =>
-          messageMatchesFilter(message, state)
-        )
-      }
+      emitDesktopSettings()
       if (state.watchedGroups.length) await startBridgeIfNeeded({ waitUntilReady: false })
       return { ...state }
     },
@@ -361,10 +393,20 @@ export async function startCommandCenter(options = {}) {
       openInBrowser(`${dashboard.url}/?display=1`)
       return { ok: true }
     },
+    onFullscreen: async ({ open } = {}) => {
+      if (!desktop) throw badRequest("Fullscreen is handled by the browser")
+      emit({ type: "main-fullscreen", open: Boolean(open) })
+      return { ok: true }
+    },
+    onSecondScreen: async ({ open, monitor } = {}) => {
+      emit({ type: "second-screen", open: Boolean(open), monitor: monitor ?? config.secondScreenMonitor })
+      return { ok: true }
+    },
   })
 
   await dashboard.ready
   emit({ type: "ready", url: dashboard.url })
+  emitDesktopSettings()
 
   if (openDashboard) {
     openInBrowser(dashboard.url)
@@ -377,12 +419,14 @@ export async function startCommandCenter(options = {}) {
   }
 
   if (!desktop) {
-    console.log("WhatsApp Command Center is running.")
+    console.log("Whatapp Command Center is running.")
     console.log(`Dashboard: ${dashboard.url}`)
   }
 
   const shutdown = async (signal = "manual") => {
     LOG.info({ signal }, "Shutting down")
+    setupGeneration += 1
+    setupController?.abort()
     await stopBridge()
     if (dashboard) await dashboard.close()
     restoreEnv()
@@ -397,12 +441,42 @@ export async function startCommandCenter(options = {}) {
     })
   }
 
+  const handleDesktopMessage = (message) => {
+    if (!isObject(message)) return
+    if (message.type === "screens") {
+      state.screens = normalizeScreens(message.screens)
+    } else if (message.type === "second-screen-state") {
+      state.secondScreenOpen = Boolean(message.open)
+    } else if (message.type === "main-fullscreen-state") {
+      state.mainFullscreen = Boolean(message.open)
+    } else {
+      return
+    }
+    dashboard.broadcast({ type: "state", payload: { ...state } })
+  }
+
   return {
     url: dashboard.url,
     dashboard,
     state,
     shutdown,
+    handleDesktopMessage,
   }
+}
+
+// Events meant only for the desktop shell reading stdout, not for dashboard clients.
+const SHELL_ONLY_EVENTS = new Set(["ready", "desktop-settings", "second-screen", "main-fullscreen"])
+
+function normalizeScreens(input) {
+  if (!Array.isArray(input)) return []
+  return input
+    .filter(isObject)
+    .map((screen) => ({
+      name: String(screen.name || "").trim(),
+      width: Number(screen.width) || 0,
+      height: Number(screen.height) || 0,
+      primary: Boolean(screen.primary),
+    }))
 }
 
 function webhookMatchesMessage(rule, message) {

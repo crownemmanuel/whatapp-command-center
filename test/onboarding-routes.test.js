@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
+import vm from "node:vm"
 import { createDashboardServer } from "../src/dashboard-server.js"
 
 test("desktop onboarding routes expose status and actions", async () => {
@@ -16,6 +17,7 @@ test("desktop onboarding routes expose status and actions", async () => {
     port: 0,
     mediaDir: "",
     qrPath,
+    verifyGroupPin: (pin) => pin === "1234",
     getState: () => ({
       connected: false,
       knownGroups: [{ id: "one@g.us", name: "One" }],
@@ -91,7 +93,11 @@ test("desktop onboarding routes expose status and actions", async () => {
     assert.match(settingsHtml, /data-field-for="body"/)
     assert.match(settingsHtml, /aria-label="Add webhook"/)
 
-    const qr = await fetch(`${dashboard.url}/api/setup/qr.png`)
+    for (const html of [onboardingHtml, dashboardHtml, settingsHtml]) {
+      for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(script[1])
+    }
+
+    const qr = await fetch(`${dashboard.url}/api/setup/qr.png`, { headers: { "x-group-pin": "1234" } })
     assert.equal(qr.status, 200)
     assert.equal(await qr.text(), "fake-png")
 

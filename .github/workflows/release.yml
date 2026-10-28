@@ -1,0 +1,134 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+      tag: ${{ steps.release.outputs.tag }}
+      notes: ${{ steps.release.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/release.mjs --check "$TAG"
+      - name: Check updater signing configuration
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: test -n "$KEY" && test -n "$PUBLIC_KEY"
+      - name: Create draft from annotated tag notes
+        id: release
+        shell: bash
+        run: |
+          git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          git for-each-ref "refs/tags/$TAG" --format='%(contents)' > notes.md
+          id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)"
+          if [ -n "$id" ]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .draft)" = true
+          else
+            id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="Whatapp Command Center $TAG" -F body=@notes.md -F draft=true --jq .id)"
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          delimiter="NOTES_${RANDOM}_${RANDOM}"
+          echo "notes<<$delimiter" >> "$GITHUB_OUTPUT"
+          cat notes.md >> "$GITHUB_OUTPUT"
+          echo "$delimiter" >> "$GITHUB_OUTPUT"
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      # Serial uploads prevent concurrent latest.json read/merge/write races.
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles app,dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles app,dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TAURI_TARGET_TRIPLE: ${{ matrix.target }}
+      NODE_RUNTIME_VERSION: "22.17.0"
+      APPLE_SIGNING_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - name: Use HTTPS for GitHub dependencies
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Embed public verification key
+        env:
+          PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p));c.plugins.updater.pubkey=process.env.PUBLIC_KEY;fs.writeFileSync(p,JSON.stringify(c))"
+      - name: Build, sign, upload updater artifacts
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          releaseBody: ${{ needs.prepare.outputs.notes }}
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }}
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE: repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }}
+    steps:
+      - name: Verify every platform has a signed updater
+        run: |
+          url="$(gh api "$RELEASE" --jq '.assets[] | select(.name == "latest.json") | .url')"
+          test -n "$url"
+          gh api -H "Accept: application/octet-stream" "$url" > latest.json
+          jq -e '.platforms["darwin-aarch64"].signature and .platforms["darwin-x86_64"].signature and .platforms["windows-x86_64"].signature' latest.json
+      - name: Publish only after all builds succeed
+        shell: bash
+        run: |
+          if [[ "$TAG" == *-* ]]; then
+            gh api -X PATCH "$RELEASE" -F draft=false -F prerelease=true
+          else
+            gh api -X PATCH "$RELEASE" -F draft=false -F prerelease=false -f make_latest=true
+          fi

@@ -30,6 +30,7 @@ test("dashboard server reports loopback readiness and serves state", async () =>
     const res = await fetch(`${dashboard.url}/api/state`)
     assert.equal(res.status, 200)
     assert.deepEqual(await res.json(), {
+      subscription: { group: "", tag: "" },
       connected: false,
       watchedGroups: [],
       messages: [],
@@ -93,5 +94,52 @@ test("dashboard exposes file attachments, copy link, and backend browser open co
   } finally {
     await dashboard.close()
     await fs.rm(tempDir, { recursive: true, force: true })
+  }
+})
+
+test("second-screen route forwards to the desktop handler and fails without one", async () => {
+  const calls = []
+  const withHandler = createDashboardServer({
+    host: "127.0.0.1",
+    port: 0,
+    mediaDir: "",
+    getState: () => ({ connected: true, watchedGroups: [], messages: [] }),
+    onUpdateSettings: async () => ({}),
+    onUnlockGroups: async () => ({}),
+    onSecondScreen: async (body) => {
+      calls.push(body)
+      return { ok: true }
+    },
+  })
+  const withoutHandler = createDashboardServer({
+    host: "127.0.0.1",
+    port: 0,
+    mediaDir: "",
+    getState: () => ({ connected: true, watchedGroups: [], messages: [] }),
+    onUpdateSettings: async () => ({}),
+    onUnlockGroups: async () => ({}),
+  })
+
+  try {
+    await Promise.all([withHandler.ready, withoutHandler.ready])
+    const post = (base) => fetch(`${base}/api/desktop/second-screen`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ open: true, monitor: "DELL" }),
+    })
+
+    const ok = await post(withHandler.url)
+    assert.equal(ok.status, 200)
+    assert.deepEqual(calls, [{ open: true, monitor: "DELL" }])
+
+    const missing = await post(withoutHandler.url)
+    assert.equal(missing.status, 400)
+
+    const html = await fetch(`${withHandler.url}/`).then((res) => res.text())
+    assert.match(html, /id="second-screen"/)
+    assert.match(html, /kiosk/)
+  } finally {
+    await withHandler.close()
+    await withoutHandler.close()
   }
 })

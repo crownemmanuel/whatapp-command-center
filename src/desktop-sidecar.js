@@ -1,12 +1,27 @@
+import readline from "node:readline"
 import { startCommandCenter } from "./app-runtime.js"
 
 function emit(event) {
   console.log(JSON.stringify(event))
 }
 
+// The desktop shell writes newline-delimited JSON (screens, second-screen-state) to stdin.
+let app = null
+const pendingShellMessages = []
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  let message
+  try {
+    message = JSON.parse(line)
+  } catch {
+    return
+  }
+  if (app) app.handleDesktopMessage?.(message)
+  else pendingShellMessages.push(message)
+})
+
 try {
   const sidecarArgs = parseArgs(process.argv.slice(2))
-  await startCommandCenter({
+  app = await startCommandCenter({
     args: sidecarArgs.passthrough,
     dataDir: sidecarArgs.dataDir,
     desktop: true,
@@ -16,6 +31,7 @@ try {
     openDashboard: false,
     onEvent: emit,
   })
+  for (const message of pendingShellMessages.splice(0)) app.handleDesktopMessage?.(message)
 } catch (error) {
   emit({
     type: "error",

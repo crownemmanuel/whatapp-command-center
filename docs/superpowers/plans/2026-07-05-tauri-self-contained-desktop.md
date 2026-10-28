@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build a self-contained Tauri desktop app that launches WhatsApp Command Center without a terminal, embeds the existing dashboard, supports QR onboarding and visual group selection, and can package the Node backend with the desktop app.
+**Goal:** Build a self-contained Tauri desktop app that launches Whatapp Command Center without a terminal, embeds the existing dashboard, supports QR onboarding and visual group selection, and can package the Node backend with the desktop app.
 
 **Architecture:** Tauri v2 starts a bundled Node runtime sidecar. The sidecar runs the existing backend from bundled resources, uses desktop app-data paths, emits JSON readiness events, and serves the dashboard/onboarding UI on loopback. The CLI remains supported by calling the same runtime with terminal setup enabled.
 

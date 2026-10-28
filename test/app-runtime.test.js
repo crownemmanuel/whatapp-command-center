@@ -180,6 +180,9 @@ test("forgot PIN route logs out WhatsApp and clears the group PIN", async () => 
     assert.equal(body.onboardingRequired, true)
     assert.equal(app.state.hasGroupPin, false)
     assert.equal(app.state.watchedGroups.length, 0)
+    assert.equal(app.state.knownGroups.length, 0)
+    assert.deepEqual(app.state.messages, [])
+    assert.deepEqual(app.state.webhooks, [])
     assert.deepEqual(calls, [["stop"], ["reset"]])
   } finally {
     await app.shutdown()
@@ -300,3 +303,71 @@ async function waitFor(predicate) {
   }
   assert.equal(predicate(), true)
 }
+
+test('onboarding requires a PIN and protects group changes and settings at the API boundary', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wacc-pin-flow-'))
+  const app = await startCommandCenter({ dataDir: tempDir, desktop: true, host: '127.0.0.1', port: 0, openDashboard: false,
+    services: {
+      setupWhatsAppSession: async () => {},
+      listWhatsAppGroups: async () => [{ id: 'ops@g.us', name: 'Ops' }],
+      WhatsAppBridge: class { async start() {} async waitUntilReady() {} async stop() {} },
+    },
+  })
+  const post = (route, body) => fetch(app.url + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  try {
+    const status = await fetch(app.url + '/api/desktop/status').then(r => r.json())
+    assert.equal('knownGroups' in status.state, false)
+    assert.equal((await post('/api/groups/unlock', { pin: '' })).status, 403)
+    assert.equal((await post('/api/onboarding/groups', { watchedGroups: [] })).status, 400)
+    assert.equal((await post('/api/settings', { groupPinNew: '12' })).status, 400)
+    assert.equal((await post('/api/settings', { groupPinNew: '598321' })).status, 200)
+    assert.equal((await post('/api/groups/unlock', { pin: 'wrong' })).status, 403)
+    assert.equal((await post('/api/groups/unlock', { pin: '598321' })).status, 200)
+    assert.equal((await post('/api/settings', { messageFontSize: 80 })).status, 403)
+    assert.equal((await post('/api/settings', { groupPinAuth: '598321', messageFontSize: 80 })).status, 200)
+    assert.equal(app.state.messageFontSize, 80)
+    const config = JSON.parse(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'))
+    assert.notEqual(config.groupPinHash, '598321')
+    assert.match(config.groupPinHash, /^[a-f0-9]+:[a-f0-9]+$/)
+  } finally { await app.shutdown(); await fs.rm(tempDir, { recursive: true, force: true }) }
+})
+
+test('desktop shell settings, second screen requests and shell messages flow through the runtime', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wacc-desktop-shell-'))
+  const events = []
+  const app = await startCommandCenter({ dataDir: tempDir, desktop: true, host: '127.0.0.1', port: 0, openDashboard: false,
+    onEvent: (event) => events.push(event),
+    services: {
+      setupWhatsAppSession: async () => new Promise(() => {}),
+      listWhatsAppGroups: async () => [],
+      WhatsAppBridge: class { async start() {} async waitUntilReady() {} async stop() {} },
+    },
+  })
+  const post = (route, body) => fetch(app.url + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  try {
+    const readyIndex = events.findIndex((event) => event.type === 'ready')
+    assert.deepEqual(events[readyIndex + 1], { type: 'desktop-settings', minimizeToTray: false, secondScreenEnabled: false, secondScreenMonitor: '' })
+    assert.equal(app.state.desktopApp, true)
+    assert.deepEqual(app.state.screens, [])
+    assert.equal(app.state.secondScreenOpen, false)
+
+    assert.equal((await post('/api/settings', { groupPinNew: '598321', minimizeToTray: true, secondScreenEnabled: true, secondScreenMonitor: ' DELL U2720Q ' })).status, 200)
+    assert.deepEqual(events.at(-1), { type: 'desktop-settings', minimizeToTray: true, secondScreenEnabled: true, secondScreenMonitor: 'DELL U2720Q' })
+    assert.equal(app.state.minimizeToTray, true)
+    assert.equal(app.state.secondScreenMonitor, 'DELL U2720Q')
+    const config = JSON.parse(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'))
+    assert.equal(config.secondScreenEnabled, true)
+
+    assert.equal((await post('/api/desktop/second-screen', { open: true })).status, 200)
+    assert.deepEqual(events.at(-1), { type: 'second-screen', open: true, monitor: 'DELL U2720Q' })
+    assert.equal((await post('/api/desktop/second-screen', { open: false, monitor: 'Built-in' })).status, 200)
+    assert.deepEqual(events.at(-1), { type: 'second-screen', open: false, monitor: 'Built-in' })
+
+    app.handleDesktopMessage({ type: 'screens', screens: [{ name: 'Built-in', width: 3024, height: 1964, primary: true }, 'junk'] })
+    app.handleDesktopMessage({ type: 'second-screen-state', open: true })
+    app.handleDesktopMessage({ type: 'unknown' })
+    app.handleDesktopMessage(null)
+    assert.deepEqual(app.state.screens, [{ name: 'Built-in', width: 3024, height: 1964, primary: true }])
+    assert.equal(app.state.secondScreenOpen, true)
+  } finally { await app.shutdown(); await fs.rm(tempDir, { recursive: true, force: true }) }
+})

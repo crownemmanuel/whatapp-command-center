@@ -38,6 +38,17 @@ export class WhatsAppBridge {
     })
   }
 
+  async listGroups() {
+    await this.waitUntilReady()
+    const groups = await this.sock.groupFetchAllParticipating()
+    return Object.values(groups).map((group) => ({ id: group.id, name: group.subject || group.id })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async logout() {
+    this.shouldReconnect = false
+    if (this.sock) await this.sock.logout()
+  }
+
   async stop() {
     this.shouldReconnect = false
     this.isReady = false
@@ -54,9 +65,11 @@ export class WhatsAppBridge {
   }
 
   async connect() {
+    if (!this.shouldReconnect) return
     const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir)
     const { version } = await fetchLatestBaileysVersion()
 
+    if (!this.shouldReconnect) return
     const sock = makeWASocket({
       auth: state,
       version,
@@ -98,17 +111,20 @@ export class WhatsAppBridge {
       }
 
       setTimeout(() => {
+        if (!this.shouldReconnect) return
         this.connecting = this.connect()
       }, 2500)
     })
   }
 
   async processIncomingMessage(msg) {
+    if (!this.shouldReconnect) return
     const rows = toIncomingRows({ messages: [msg] })
     for (const row of rows) {
       if (row.hasAttachment && this.mediaDir) {
         try {
           const buf = await downloadMediaMessage(msg, "buffer")
+          if (!this.shouldReconnect) return
           const safeId = (row.id || "").replace(/[^a-zA-Z0-9-_]/g, "_") || "attachment"
           const ext = path.extname(row.attachment?.fileName || "") || extensionFromMime(row.attachment?.mimeType) || ".bin"
           const filename = safeId + ext
@@ -128,7 +144,7 @@ export class WhatsAppBridge {
       }
       delete row.hasImage
       delete row.hasAttachment
-      this.onMessage(row)
+      if (this.shouldReconnect) this.onMessage(row)
     }
   }
 
@@ -150,11 +166,13 @@ export async function setupWhatsAppSession({
   maxAuthResetAttempts = 1,
   onQr = null,
   printQr = true,
+  signal,
 }) {
   let attempt = 0
   let authResetCount = 0
 
   while (attempt <= maxRestartAttempts) {
+    signal?.throwIfAborted()
     attempt += 1
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir)
     const { version } = await fetchLatestBaileysVersion()
@@ -170,9 +188,10 @@ export async function setupWhatsAppSession({
     try {
       await waitForOpen(sock, {
         timeoutMs,
+        signal,
         onQr: async (qr) => {
           const filePath = await writeQrPng(qr, qrFilePath || path.join(sessionDir, "latest-qr.png"))
-          console.log(`Scan WhatsApp QR: ${filePath}`)
+          if (printQr) console.log(`Scan WhatsApp QR: ${filePath}`)
           if (onQr) await onQr({ qr, filePath })
         },
         printQr,
@@ -352,9 +371,10 @@ function extensionFromMime(mimeType) {
   return ""
 }
 
-function waitForOpen(sock, { timeoutMs, onQr = null, printQr = true }) {
+function waitForOpen(sock, { timeoutMs, onQr = null, printQr = true, signal }) {
   return new Promise((resolve, reject) => {
     let lastQr = ""
+    const onAbort = () => { cleanup(); reject(new Error("WhatsApp setup cancelled")) }
     const timer = setTimeout(() => {
       cleanup()
       reject(new Error("Timed out waiting for WhatsApp login"))
@@ -364,7 +384,7 @@ function waitForOpen(sock, { timeoutMs, onQr = null, printQr = true }) {
       if (update.qr && update.qr !== lastQr) {
         lastQr = update.qr
         if (onQr) {
-          void onQr(update.qr)
+          Promise.resolve(onQr(update.qr)).catch((error) => { cleanup(); reject(error) })
         }
         if (printQr) void printTerminalQr(update.qr)
       }
@@ -393,9 +413,12 @@ function waitForOpen(sock, { timeoutMs, onQr = null, printQr = true }) {
     const cleanup = () => {
       clearTimeout(timer)
       sock.ev.off("connection.update", onConnection)
+      signal?.removeEventListener("abort", onAbort)
     }
 
     sock.ev.on("connection.update", onConnection)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) onAbort()
   })
 }
 

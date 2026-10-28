@@ -1,6 +1,11 @@
-# WhatsApp Command Center
+# Whatapp Command Center
 
-Big-screen WhatsApp display for production teams.
+Tauri desktop app and network displays for production teams.
+
+Create a PIN, scan WhatsApp’s QR code inside the app, and choose groups. Open independent group/tag displays on other computers or consume the same messages through REST and WebSocket.
+
+- [Display URLs and API examples](docs/MESSAGE-API.md)
+- [Signed updates and release workflow](docs/RELEASES.md)
 
 ## What it does
 
@@ -36,7 +41,7 @@ Or with the global command: `whatsappCC --rescan`. This clears the WhatsApp sess
 
 ## Desktop app
 
-The Tauri desktop app launches the command center without a terminal. It starts a bundled Node runtime sidecar, stores desktop data in the OS app-data folder, shows QR onboarding in the app window, and can open the same local dashboard in your browser.
+The Tauri desktop app launches the command center without a terminal. It starts a bundled Node runtime sidecar, stores desktop data in the OS app-data folder, shows PIN and QR onboarding in the app window, and serves displays on port 3399 on your LAN. Account and group management stay local to the host computer.
 
 Run the desktop app in development:
 
@@ -70,6 +75,8 @@ WACC_TAURI_BUNDLES=dmg npm run desktop:build
 
 For macOS, Windows, and Linux release artifacts, run the build on each target OS or in matching CI runners. The prepare step creates the correct Tauri sidecar name for the active Rust target triple, such as `wacc-node-aarch64-apple-darwin` on Apple Silicon Macs.
 
+Local builds without `TAURI_SIGNING_PRIVATE_KEY` disable updater artifacts. Signed release builds use the GitHub Actions release workflow described above.
+
 ## Installed command (background mode)
 
 If installed as a package, run:
@@ -99,7 +106,7 @@ whatsappCC --foreground
   - group enable/disable checkboxes
   - per-group keyword inputs (override global keywords for that group)
   - group search by name
-  - optional PIN lock for group management (unlock required before group list is shown)
+  - PIN protection for group management (unlock required before the group directory is shown)
 - Home dashboard header shows watched group names (not only the count).
 
 ## Notes

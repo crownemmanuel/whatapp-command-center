@@ -11,9 +11,6 @@ on:
       - "src-tauri/**"
       - "package.json"
       - "package-lock.json"
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
@@ -94,6 +91,9 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Disable updater artifacts for unsigned preview builds
+        run: node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p));c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c))"
 
       - name: Build desktop bundle
         uses: tauri-apps/tauri-action@v1

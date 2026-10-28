@@ -2,7 +2,7 @@
 
 ## Overview
 
-WhatsApp Command Center will gain a self-contained Tauri desktop app for macOS, Windows, and Linux. The desktop app will launch without a terminal, start the existing Node/Baileys backend as a bundled sidecar, show the dashboard inside the app window, and offer a button to open the same local dashboard in the system browser.
+Whatapp Command Center will gain a self-contained Tauri desktop app for macOS, Windows, and Linux. The desktop app will launch without a terminal, start the existing Node/Baileys backend as a bundled sidecar, show the dashboard inside the app window, and offer a button to open the same local dashboard in the system browser.
 
 The design keeps the current Node WhatsApp implementation as the source of truth. Rewriting the WhatsApp layer in Rust is out of scope because Baileys already provides the working WhatsApp integration and the existing dashboard/server code is small enough to adapt safely.
 
@@ -116,8 +116,8 @@ For CLI usage without environment overrides, the existing repo-local paths can r
 
 Desktop data path examples:
 
-- macOS: `~/Library/Application Support/WhatsApp Command Center`
-- Windows: `%APPDATA%/WhatsApp Command Center`
+- macOS: `~/Library/Application Support/Whatapp Command Center`
+- Windows: `%APPDATA%/Whatapp Command Center`
 - Linux: `~/.local/share/whatsapp-command-center`
 
 ## Local Server Security

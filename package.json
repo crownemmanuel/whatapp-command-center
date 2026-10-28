@@ -1,8 +1,8 @@
 {
-  "name": "whatsapp-command-center",
+  "name": "whatapp-command-center",
   "version": "1.0.3",
   "type": "module",
-  "description": "Big-screen WhatsApp command center dashboard",
+  "description": "Whatapp Command Center desktop app and live group displays",
   "keywords": [
     "whatsapp",
     "dashboard",
@@ -14,12 +14,12 @@
   "author": "",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/your-username/whatsapp-command-center.git"
+    "url": "git+https://github.com/crownemmanuel/whatapp-command-center.git"
   },
   "bugs": {
-    "url": "https://github.com/your-username/whatsapp-command-center/issues"
+    "url": "https://github.com/crownemmanuel/whatapp-command-center/issues"
   },
-  "homepage": "https://github.com/your-username/whatsapp-command-center#readme",
+  "homepage": "https://github.com/crownemmanuel/whatapp-command-center#readme",
   "main": "src/index.js",
   "bin": {
     "whatsappCC": "bin/whatsappCC.js"
@@ -38,7 +38,8 @@
     "desktop:build": "node scripts/desktop-build.js",
     "desktop:check": "npm run desktop:prepare && cargo check --manifest-path src-tauri/Cargo.toml",
     "check": "node scripts/check-js.js",
-    "prepublishOnly": "npm run check"
+    "prepublishOnly": "npm run check",
+    "release": "node scripts/release.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -45,15 +45,12 @@ async function prepareNodeSidecar() {
 }
 
 async function resolveNodeRuntime(targetTriple) {
-  if (process.env.WACC_USE_LOCAL_NODE === "1") return process.execPath
-
-  try {
-    return await downloadOfficialNode(targetTriple)
-  } catch (error) {
-    console.warn(`Could not download official Node.js runtime: ${error.message}`)
-    console.warn(`Falling back to local Node.js runtime at ${process.execPath}`)
+  if (process.env.WACC_USE_LOCAL_NODE === "1") {
+    if (targetTriple !== getHostTriple()) throw new Error("Local Node cannot be used for a different target")
     return process.execPath
   }
+
+  return downloadOfficialNode(targetTriple)
 }
 
 async function downloadOfficialNode(targetTriple) {

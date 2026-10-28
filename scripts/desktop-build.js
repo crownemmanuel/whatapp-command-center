@@ -10,7 +10,11 @@ const tauriBin = path.join(
 )
 
 const bundles = process.env.WACC_TAURI_BUNDLES || defaultBundles()
-const result = spawnSync(tauriBin, ["build", "--bundles", bundles], {
+const args = ["build", "--bundles", bundles]
+if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
+  args.push("--config", JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
+}
+const result = spawnSync(tauriBin, args, {
   cwd: ROOT,
   stdio: "inherit",
   shell: process.platform === "win32",

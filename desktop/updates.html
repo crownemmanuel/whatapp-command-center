@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>App Updates</title>
+<style>
+:root{color-scheme:light dark;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{padding:28px;line-height:1.5}h1{font-size:24px}button{padding:10px 16px;min-height:44px;border-radius:8px;cursor:pointer}button:focus-visible{outline:3px solid #39a7f3}pre{white-space:pre-wrap;max-height:160px;overflow:auto}progress{width:100%}
+</style>
+<h1>App updates</h1><p>Checks for signed releases. Installing restarts the app and briefly pauses message reception.</p>
+<p id="status" role="status" aria-live="polite">Checking for updates…</p><pre id="notes"></pre><progress id="progress" hidden></progress>
+<button id="check">Check for updates</button> <button id="install" hidden>Install and restart</button>
+<script>
+const {invoke}=window.__TAURI__.core;
+const status=document.getElementById('status'), check=document.getElementById('check'), install=document.getElementById('install'), progress=document.getElementById('progress');
+let version, done=0;
+window.__TAURI__.event.listen('update-progress', ({payload})=>{done+=payload.chunk;progress.hidden=false;if(payload.total){progress.max=payload.total;progress.value=done}status.textContent='Downloading '+(done/1048576).toFixed(1)+' MB…'});
+check.onclick=async()=>{check.disabled=true;install.hidden=true;status.textContent='Checking for updates…';try{const result=await invoke('check_update');version=result.version;status.textContent=version?'Version '+version+' is available.':'You’re running the latest version.';document.getElementById('notes').textContent=result.notes||'';install.hidden=!version}catch(error){status.textContent=String(error)}finally{check.disabled=false}};
+install.onclick=async()=>{install.disabled=true;check.disabled=true;done=0;try{status.textContent='Downloading update…';await invoke('install_update',{version})}catch(error){status.textContent=String(error)+'. If message reception stopped, restart the app.';install.disabled=false;check.disabled=false}};
+check.click();
+</script></html>

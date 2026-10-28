@@ -24,6 +24,9 @@ export function defaultConfig() {
     groupPinHash: "",
     webhooks: [],
     messageFontSize: 42,
+    minimizeToTray: false,
+    secondScreenEnabled: false,
+    secondScreenMonitor: "",
   }
 }
 
@@ -133,6 +136,9 @@ export function normalizeConfig(input) {
     groupPinHash,
     webhooks,
     messageFontSize: Math.max(16, Math.min(120, messageFontSize)),
+    minimizeToTray: Boolean(safe.minimizeToTray),
+    secondScreenEnabled: Boolean(safe.secondScreenEnabled),
+    secondScreenMonitor: typeof safe.secondScreenMonitor === "string" ? safe.secondScreenMonitor.trim() : "",
   }
 }
 

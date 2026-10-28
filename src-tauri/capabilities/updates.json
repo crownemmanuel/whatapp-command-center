@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updates",
+  "description": "Only the bundled updater window can access update commands and events",
+  "windows": ["updates"],
+  "permissions": ["core:default"]
+}

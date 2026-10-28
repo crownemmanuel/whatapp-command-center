@@ -1,8 +1,8 @@
 [package]
 name = "whatsapp-command-center-desktop"
 version = "1.0.3"
-description = "Desktop shell for WhatsApp Command Center"
-authors = ["WhatsApp Command Center"]
+description = "Desktop shell for Whatapp Command Center"
+authors = ["Whatapp Command Center"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.77"
@@ -14,6 +14,7 @@ tauri-build = { version = "2.5.1", features = [] }
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tauri = { version = "2.9.3", features = [] }
+tauri = { version = "2.9.3", features = ["tray-icon"] }
 tauri-plugin-opener = "2.5.0"
 tauri-plugin-shell = "2.3.1"
+tauri-plugin-updater = "2"
