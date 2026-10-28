@@ -1,6 +1,6 @@
 [package]
 name = "whatsapp-command-center-desktop"
-version = "1.0.4"
+version = "1.0.5"
 description = "Desktop shell for Whatapp Command Center"
 authors = ["Whatapp Command Center"]
 license = "MIT"
