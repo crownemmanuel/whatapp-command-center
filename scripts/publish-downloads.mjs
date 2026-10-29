@@ -25,7 +25,7 @@ try {
   }
   gh(source, 'release', 'download', tag, '--repo', source, '--dir', temp)
   const manifestPath = path.join(temp, 'latest.json')
-  const manifest = publicDownloadManifest(JSON.parse(await fs.readFile(manifestPath, 'utf8')), { tag, source, destination, names })
+  const manifest = publicDownloadManifest(JSON.parse(await fs.readFile(manifestPath, 'utf8')), { tag, source, destination, names, assets: metadata.assets })
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
   const notesPath = path.join(temp, 'notes.md')
   await fs.writeFile(notesPath, `${metadata.body || metadata.name}\n\n## Install\n- macOS Apple Silicon: aarch64.dmg\n- macOS Intel: x64.dmg\n- Windows: x64-setup.exe\n\nmacOS builds are not Apple-notarized and Windows builds are not Authenticode-signed. Updater packages are signed and verified by the application.\n`)

@@ -19,3 +19,15 @@ test('public publisher rejects incomplete manifests, wrong versions, and unexpec
   changed.platforms['darwin-aarch64'].url = 'https://other.test/arm.tar.gz'
   assert.throws(() => publicDownloadManifest(changed, options), /source URL/)
 })
+
+test('private GitHub API asset URLs map only to assets in the verified source release', () => {
+  const changed = structuredClone(manifest)
+  const assets = Object.values(changed.platforms).map((entry, index) => {
+    entry.url = `https://api.github.com/repos/owner/private-source/releases/assets/${100 + index}`
+    return { name: options.names[index], apiUrl: entry.url }
+  })
+  const result = publicDownloadManifest(changed, { ...options, assets })
+  assert.equal(result.platforms['darwin-aarch64'].url, 'https://github.com/owner/public-downloads/releases/download/v1.0.6/arm.tar.gz')
+  assert.equal(result.platforms['darwin-aarch64'].signature, changed.platforms['darwin-aarch64'].signature)
+  assert.throws(() => publicDownloadManifest(changed, { ...options, assets: [] }), /does not belong/)
+})
