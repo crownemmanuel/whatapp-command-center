@@ -6,6 +6,7 @@ Create a PIN, scan WhatsApp’s QR code inside the app, and choose groups. Open 
 
 - [Display URLs and API examples](docs/MESSAGE-API.md)
 - [Signed updates and release workflow](docs/RELEASES.md)
+- [Download the desktop app](https://github.com/crownemmanuel/whatapp-command-center-downloads/releases/latest)
 
 ## What it does
 

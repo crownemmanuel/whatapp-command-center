@@ -39,7 +39,8 @@
     "desktop:check": "npm run desktop:prepare && cargo check --manifest-path src-tauri/Cargo.toml",
     "check": "node scripts/check-js.js",
     "prepublishOnly": "npm run check",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "publish:downloads": "node scripts/publish-downloads.mjs"
   },
   "engines": {
     "node": ">=20"

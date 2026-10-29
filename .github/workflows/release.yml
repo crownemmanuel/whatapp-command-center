@@ -132,3 +132,26 @@ jobs:
           else
             gh api -X PATCH "$RELEASE" -F draft=false -F prerelease=false -f make_latest=true
           fi
+
+  public-downloads:
+    name: Publish public installers and automatic updates
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish to the public downloads repository
+        env:
+          SOURCE_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOADS_GH_TOKEN: ${{ secrets.DOWNLOADS_RELEASE_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$DOWNLOADS_GH_TOKEN" ]; then
+            echo "::notice::Add DOWNLOADS_RELEASE_TOKEN (Contents write access only to the downloads repo) for automatic public publishing. Publish this release locally with npm run publish:downloads -- $TAG."
+            exit 0
+          fi
+          npm run publish:downloads -- "$TAG"

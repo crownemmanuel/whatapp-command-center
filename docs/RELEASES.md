@@ -34,4 +34,14 @@ npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles
 
 Release apps check on launch and offer **Command Center → Check for Updates…**. Download progress and release notes appear in a bundled native window. Installation is explicit, verifies the update signature, stops the backend after download, and restarts the app.
 
-The source repository currently remains private. Releases in it require GitHub sign-in; the anonymous in-app updater cannot download private GitHub assets. Public automatic updates require an explicitly authorized public distribution repository or an authenticated update service.
+The source repository remains private. Installers and the signed updater manifest are distributed publicly from `crownemmanuel/whatapp-command-center-downloads`. The app checks that public repository, so end users do not need GitHub credentials.
+
+For fully automatic public publication, add source-repository secret `DOWNLOADS_RELEASE_TOKEN`: a fine-grained GitHub token with Contents read/write permission only on `whatapp-command-center-downloads`. The final workflow job copies only installer assets and signatures and rewrites the updater download URLs. It never copies source files or user credentials. The source repository's own `GITHUB_TOKEN` remains responsible for private build assets.
+
+Without that dedicated token, build/sign/source publication still complete, and the workflow prints a notice. Publish the public downloads using your local GitHub login:
+
+```sh
+npm run publish:downloads -- v1.0.6
+```
+
+Published downloads are immutable; rerunning the publisher resumes drafts or reports an already published release. Do not store a broad personal GitHub token in Actions merely to enable public downloads.
