@@ -371,3 +371,36 @@ test('desktop shell settings, second screen requests and shell messages flow thr
     assert.equal(app.state.secondScreenOpen, true)
   } finally { await app.shutdown(); await fs.rm(tempDir, { recursive: true, force: true }) }
 })
+
+test('desktop port changes restart the backend, hide reaches the shell, and shutdown needs the token', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wacc-desktop-port-'))
+  const events = []
+  const app = await startCommandCenter({ dataDir: tempDir, desktop: true, host: '127.0.0.1', port: 0, openDashboard: false,
+    shutdownToken: 'secret-token',
+    onEvent: (event) => events.push(event),
+    services: {
+      setupWhatsAppSession: async () => {},
+      listWhatsAppGroups: async () => [],
+      WhatsAppBridge: class { async start() {} async waitUntilReady() {} async stop() {} },
+    },
+  })
+  const post = (route, body, headers = {}) => fetch(app.url + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  try {
+    assert.equal((await post('/api/settings', { groupPinNew: '598321' })).status, 200)
+    assert.equal((await post('/api/settings', { groupPinAuth: '598321', dashboardPort: 80 })).status, 400)
+    const res = await post('/api/settings', { groupPinAuth: '598321', dashboardPort: 4321 })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.restarting, true)
+    assert.equal(body.dashboardPort, 4321)
+    const config = JSON.parse(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'))
+    assert.equal(config.dashboardPort, 4321)
+    await waitFor(() => events.some((event) => event.type === 'restart-backend' && event.port === 4321))
+
+    assert.equal((await post('/api/desktop/hide', {})).status, 200)
+    assert.equal(events.some((event) => event.type === 'hide-main'), true)
+
+    assert.equal((await post('/api/desktop/shutdown', {})).status, 403)
+    assert.equal((await post('/api/desktop/shutdown', {}, { 'x-wacc-shutdown-token': 'wrong-token!' })).status, 403)
+  } finally { await app.shutdown(); await fs.rm(tempDir, { recursive: true, force: true }) }
+})

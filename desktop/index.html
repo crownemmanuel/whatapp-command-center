@@ -70,52 +70,98 @@
     button:hover { filter: brightness(1.1); }
     .bar { height: 12px !important; }
     .error { color: #ffd7dd; }
+    .hidden { display: none !important; }
+    .port-panel {
+      display: grid;
+      gap: 12px;
+      padding: 16px;
+      border: 1px solid #5a3a40;
+      border-radius: 12px;
+      background: #1f1517;
+    }
+    .port-panel label { font-weight: 700; }
+    .port-panel input {
+      width: 140px;
+      min-height: 52px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid #3b4a44;
+      background: #101513;
+      color: var(--text);
+      font-size: 1.1rem;
+    }
+    .port-panel small { color: var(--muted); line-height: 1.4; }
   </style>
 </head>
 <body>
   <main>
     <h1>Whatapp Command Center</h1>
     <p id="status">Starting the local command center...</p>
-    <div class="bar" aria-hidden="true"><span></span></div>
+    <div id="bar" class="bar" aria-hidden="true"><span></span></div>
+    <form id="port-panel" class="port-panel hidden">
+      <label for="port">Start on a different port</label>
+      <div class="row">
+        <input id="port" type="number" min="1024" max="65535" step="1" inputmode="numeric" required>
+        <button id="use-port" class="primary" type="submit">Use this port</button>
+      </div>
+      <small>Another program is using the dashboard port. The new port is saved in Settings. Display links on other devices will use it too.</small>
+    </form>
     <div class="row">
-      <button id="open-browser" class="primary" type="button">Open in browser</button>
       <button id="retry" type="button">Retry</button>
+      <button id="open-browser" class="hidden" type="button">Open in browser</button>
     </div>
   </main>
 
   <script>
     const statusEl = document.getElementById('status');
+    const barEl = document.getElementById('bar');
     const openBrowserBtn = document.getElementById('open-browser');
     const retryBtn = document.getElementById('retry');
+    const portPanel = document.getElementById('port-panel');
+    const portInput = document.getElementById('port');
     const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    let shownErrorCode = '';
+    let timer = 0;
+
+    function setStatus(text, isError) {
+      statusEl.textContent = text;
+      statusEl.className = isError ? 'error' : '';
+      barEl.classList.toggle('hidden', Boolean(isError));
+    }
 
     async function poll() {
+      clearTimeout(timer);
       if (!invoke) {
-        statusEl.textContent = 'Desktop bridge is unavailable.';
-        statusEl.className = 'error';
+        setStatus('Desktop bridge is unavailable.', true);
         return;
       }
 
       try {
         const status = await invoke('backend_status');
         if (status.ready && status.url) {
-          statusEl.textContent = 'Checking WhatsApp connection...';
+          setStatus('Checking WhatsApp connection...', false);
           const targetUrl = await resolveStartUrl(status.url);
           location.replace(targetUrl);
           return;
         }
         if (status.error) {
-          statusEl.textContent = status.error;
-          statusEl.className = 'error';
+          setStatus(status.error, true);
+          const portInUse = status.errorCode === 'port-in-use';
+          portPanel.classList.toggle('hidden', !portInUse);
+          if (portInUse && shownErrorCode !== 'port-in-use') {
+            portInput.value = status.suggestedPort || (status.port ? status.port + 1 : 3400);
+            portInput.focus();
+          }
+          shownErrorCode = status.errorCode || 'error';
         } else {
-          statusEl.textContent = 'Starting the local command center...';
-          statusEl.className = '';
+          setStatus('Starting the local command center...', false);
+          portPanel.classList.add('hidden');
+          shownErrorCode = '';
         }
       } catch (error) {
-        statusEl.textContent = error && error.message ? error.message : String(error);
-        statusEl.className = 'error';
+        setStatus(error && error.message ? error.message : String(error), true);
       }
-      setTimeout(poll, 450);
+      timer = setTimeout(poll, 450);
     }
 
     async function resolveStartUrl(baseUrl) {
@@ -131,11 +177,34 @@
       return baseUrl;
     }
 
+    async function restart(port) {
+      if (!invoke) return;
+      portPanel.classList.add('hidden');
+      shownErrorCode = '';
+      setStatus(port ? 'Starting on port ' + port + '...' : 'Starting the local command center...', false);
+      try {
+        await invoke('restart_backend', { port: port || null });
+      } catch (error) {
+        setStatus(String(error), true);
+        return;
+      }
+      timer = setTimeout(poll, 600);
+    }
+
     openBrowserBtn.onclick = async () => {
       if (!invoke) return;
-      try { await invoke('open_in_browser'); } catch (error) { statusEl.textContent = String(error); }
+      try { await invoke('open_in_browser'); } catch (error) { setStatus(String(error), true); }
     };
-    retryBtn.onclick = () => location.reload();
+    retryBtn.onclick = () => restart(null);
+    portPanel.onsubmit = (event) => {
+      event.preventDefault();
+      const port = Number(portInput.value);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        setStatus('Choose a port from 1024 to 65535.', true);
+        return;
+      }
+      restart(port);
+    };
     poll();
   </script>
 </body>

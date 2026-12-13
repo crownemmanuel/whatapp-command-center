@@ -100,6 +100,7 @@ export async function startCommandCenter(options = {}) {
     minimizeToTray: config.minimizeToTray,
     secondScreenEnabled: config.secondScreenEnabled,
     secondScreenMonitor: config.secondScreenMonitor,
+    dashboardPort: config.dashboardPort,
     screens: [],
     secondScreenOpen: false,
     mainFullscreen: false,
@@ -144,6 +145,7 @@ export async function startCommandCenter(options = {}) {
     state.minimizeToTray = config.minimizeToTray
     state.secondScreenEnabled = config.secondScreenEnabled
     state.secondScreenMonitor = config.secondScreenMonitor
+    state.dashboardPort = config.dashboardPort
     state.watchedGroups = config.watchedGroups
     watchedById = new Map(config.watchedGroups.map((group) => [group.id, group.name]))
   }
@@ -371,11 +373,13 @@ export async function startCommandCenter(options = {}) {
         throw forbidden("Unlock with your PIN before changing settings")
       }
       if (!config.groupPinHash && !wantsPinChange) throw badRequest("Create a PIN first")
+      const portChange = parsePortChange(incoming.dashboardPort, config.dashboardPort)
       const patch = Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined))
       const next = normalizeConfig({
         ...config,
         ...Object.fromEntries(['keywordMode', 'keywords', 'pulseEnabled', 'pulseMode', 'pulseKeywords', 'groupKeywords', 'webhooks', 'messageFontSize', 'showImages', 'minimizeToTray', 'secondScreenEnabled', 'secondScreenMonitor'].filter(key => key in patch).map(key => [key, patch[key]])),
         knownGroups: mergeGroups(config.knownGroups, incoming.watchedGroups),
+        dashboardPort: portChange ?? config.dashboardPort,
         groupPinHash: wantsPinChange
           ? (pinNewRaw ? hashPin(pinNewRaw) : "")
           : config.groupPinHash,
@@ -387,7 +391,9 @@ export async function startCommandCenter(options = {}) {
       applyConfigToState(await saveConfig(next))
       emitDesktopSettings()
       if (state.watchedGroups.length) await startBridgeIfNeeded({ waitUntilReady: false })
-      return { ...state }
+      // The desktop shell restarts the backend on the new port once this response is sent.
+      if (desktop && portChange) setTimeout(() => emit({ type: "restart-backend", port: portChange }), 250)
+      return { ...state, portChanged: Boolean(portChange), restarting: Boolean(desktop && portChange) }
     },
     onOpenBrowser: async () => {
       openInBrowser(`${dashboard.url}/?display=1`)
@@ -402,6 +408,22 @@ export async function startCommandCenter(options = {}) {
       emit({ type: "second-screen", open: Boolean(open), monitor: monitor ?? config.secondScreenMonitor })
       return { ok: true }
     },
+    onHideWindow: desktop
+      ? async () => {
+          emit({ type: "hide-main" })
+          return { ok: true }
+        }
+      : null,
+    shutdownToken: options.shutdownToken || "",
+    onShutdownRequest: options.shutdownToken
+      ? async () => {
+          // A newer copy of the app is taking over this port. Exit once the response is sent.
+          setTimeout(() => {
+            void shutdown("takeover").finally(() => process.exit(0))
+          }, 50)
+          return { ok: true }
+        }
+      : null,
   })
 
   await dashboard.ready
@@ -423,7 +445,12 @@ export async function startCommandCenter(options = {}) {
     console.log(`Dashboard: ${dashboard.url}`)
   }
 
-  const shutdown = async (signal = "manual") => {
+  let shutdownPromise = null
+  const shutdown = (signal = "manual") => {
+    shutdownPromise ||= runShutdown(signal)
+    return shutdownPromise
+  }
+  const runShutdown = async (signal) => {
     LOG.info({ signal }, "Shutting down")
     setupGeneration += 1
     setupController?.abort()
@@ -465,7 +492,14 @@ export async function startCommandCenter(options = {}) {
 }
 
 // Events meant only for the desktop shell reading stdout, not for dashboard clients.
-const SHELL_ONLY_EVENTS = new Set(["ready", "desktop-settings", "second-screen", "main-fullscreen"])
+const SHELL_ONLY_EVENTS = new Set(["ready", "desktop-settings", "second-screen", "main-fullscreen", "hide-main", "restart-backend"])
+
+function parsePortChange(value, current) {
+  if (value === undefined || value === null || value === "") return null
+  const port = Number(value)
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw badRequest("Port must be a whole number from 1024 to 65535")
+  return port === current ? null : port
+}
 
 function normalizeScreens(input) {
   if (!Array.isArray(input)) return []

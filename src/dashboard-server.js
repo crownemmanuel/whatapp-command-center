@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
+import { timingSafeEqual } from "node:crypto"
 import { WebSocketServer } from "ws"
 import { groupSlug, matchesDisplay, publicState, subscriptionFromUrl } from "./feed-filter.js"
 
@@ -24,6 +25,9 @@ export function createDashboardServer({
   onOpenBrowser = null,
   onSecondScreen = null,
   onFullscreen = null,
+  onHideWindow = null,
+  shutdownToken = "",
+  onShutdownRequest = null,
   verifyGroupPin = () => false,
 }) {
   const clients = new Set()
@@ -237,6 +241,28 @@ export function createDashboardServer({
       return
     }
 
+    if (req.method === "POST" && url.pathname === "/api/desktop/hide") {
+      if (!onHideWindow) {
+        sendJson(res, 400, { error: "Hiding to the tray is only available in the desktop app." })
+        return
+      }
+      try {
+        sendJson(res, 200, await onHideWindow(await readJsonBody(req)))
+      } catch (error) {
+        sendJson(res, error?.statusCode || 400, { error: errorMessage(error) })
+      }
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/desktop/shutdown") {
+      if (!onShutdownRequest || !tokenMatches(req.headers["x-wacc-shutdown-token"], shutdownToken)) {
+        sendJson(res, 403, { error: "Not allowed." })
+        return
+      }
+      sendJson(res, 200, await onShutdownRequest())
+      return
+    }
+
     if (req.method === "POST" && url.pathname === "/api/desktop/open-browser") {
       if (!onOpenBrowser) {
         sendJson(res, 501, { error: "Open browser is not available." })
@@ -447,6 +473,13 @@ function readBody(req) {
   })
 }
 
+function tokenMatches(given, expected) {
+  if (typeof given !== "string" || !expected) return false
+  const a = Buffer.from(given)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 async function readJsonBody(req) {
   const raw = await readBody(req)
   if (!raw) return {}
@@ -499,6 +532,7 @@ const ICON_PATHS = {
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   bellOff: '<path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>',
+  minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>',
   maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
@@ -881,6 +915,7 @@ ${resetDialogHtml()}
         <a class="btn primary" href="/onboarding">${icon("phone")} Connect WhatsApp</a>
         <a class="btn" href="/settings">${icon("settings")} Settings</a>
         <button id="second-screen" class="hidden" type="button">${icon("monitor")} <span id="second-screen-label">Second screen</span></button>
+        <button id="hide-window" class="hidden" type="button" title="Hide the app. Bring it back from the menu bar (Mac) or the system tray (Windows).">${icon("minimize")} Hide to tray</button>
       </div>
       <div class="btn-row">
         <span id="link-status" role="status"></span>
@@ -923,6 +958,7 @@ ${resetDialogHtml()}
     const pulseChip = document.getElementById('pulse-chip');
     const secondScreenBtn = document.getElementById('second-screen');
     const secondScreenLabel = document.getElementById('second-screen-label');
+    const hideWindowBtn = document.getElementById('hide-window');
     const ICONS = ${JSON.stringify({ user: icon("user"), clock: icon("clock"), file: icon("file"), download: icon("download"), message: icon("message") })};
     const GROUP_COLORS = ['#25d366', '#5cb8ff', '#f6c453', '#b197fc', '#ff8a5c', '#4fd1c5', '#f783ac'];
     const kiosk = new URLSearchParams(location.search).get('kiosk') === '1';
@@ -939,6 +975,7 @@ ${resetDialogHtml()}
       const names = (state.watchedGroups || []).map((group) => group.name || group.id).filter(Boolean);
       groupsNames.textContent = names.length ? 'Watching ' + names.join(', ') : 'No groups watched yet';
       secondScreenBtn.classList.toggle('hidden', !state.desktopApp || kiosk);
+      hideWindowBtn.classList.toggle('hidden', !state.desktopApp || kiosk);
       secondScreenLabel.textContent = state.secondScreenOpen ? 'Close second screen' : 'Second screen';
       secondScreenBtn.classList.toggle('primary', Boolean(state.secondScreenOpen));
       if (state.desktopApp) document.body.classList.toggle('is-fullscreen', Boolean(state.mainFullscreen));
@@ -1093,6 +1130,11 @@ ${resetDialogHtml()}
       const res = await fetch('/api/desktop/second-screen', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ open: !state.secondScreenOpen }) });
       const body = await res.json().catch(() => ({}));
       linkStatus.textContent = res.ok ? '' : (body.error || 'Could not open the second screen.');
+    };
+
+    hideWindowBtn.onclick = async () => {
+      const res = await fetch('/api/desktop/hide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!res.ok) linkStatus.textContent = 'Could not hide the app.';
     };
 
     async function setDesktopFullscreen(open) {
@@ -1783,12 +1825,12 @@ ${resetDialogHtml()}
     <section id="desktop-section" class="settings-section hidden">
       <div class="section-heading">
         <div class="heading-title"><span class="tile">${icon("monitor")}</span>
-          <div class="heading-copy"><h2>Desktop app</h2><div class="muted">Second screen and system tray behaviour.</div></div>
+          <div class="heading-copy"><h2>Desktop app</h2><div class="muted">Second screen, system tray and network port.</div></div>
         </div>
       </div>
       <div class="control-grid">
-        <label class="switch"><input id="minimize-to-tray" type="checkbox"><span class="switch-copy">Minimize to tray / menu bar<small>Closing the window keeps the app running in the system tray (Windows) or menu bar (Mac).</small></span></label>
-        <label class="switch"><input id="second-screen-enabled" type="checkbox"><span class="switch-copy">Open second screen at launch<small>Shows messages fullscreen on another monitor when the app starts.</small></span></label>
+        <label class="switch"><input id="minimize-to-tray" type="checkbox"><span class="switch-copy">Close button hides to tray / menu bar<small>Closing the window keeps the app running. Bring it back from the icon in the menu bar (Mac) or system tray (Windows). Quit from that icon's menu.</small></span></label>
+        <label class="switch"><input id="second-screen-enabled" type="checkbox"><span class="switch-copy">Open second screen at launch<small>Shows messages fullscreen and always on top on another monitor when the app starts.</small></span></label>
         <div class="field">
           <label class="field-label" for="second-screen-monitor">Second screen monitor</label>
           <select id="second-screen-monitor"><option value="">Auto — first extra screen</option></select>
@@ -1796,6 +1838,11 @@ ${resetDialogHtml()}
         <div class="field">
           <span class="field-label">Right now</span>
           <button id="second-screen-toggle" type="button">${icon("monitor")} <span id="second-screen-toggle-label">Open on second screen</span></button>
+        </div>
+        <div class="field">
+          <label class="field-label" for="dashboard-port">Dashboard port</label>
+          <input id="dashboard-port" type="number" min="1024" max="65535" step="1" inputmode="numeric">
+          <small class="muted">Change this if another program already uses the port. The app restarts on the new port when you save; display links on other devices change with it.</small>
         </div>
       </div>
     </section>
@@ -1903,8 +1950,10 @@ ${resetDialogHtml()}
     const secondScreenMonitorInput = document.getElementById('second-screen-monitor');
     const secondScreenToggle = document.getElementById('second-screen-toggle');
     const secondScreenToggleLabel = document.getElementById('second-screen-toggle-label');
+    const dashboardPortInput = document.getElementById('dashboard-port');
     const ICONS = ${JSON.stringify({ webhook: icon("webhook"), trash: icon("trash"), info: icon("info") })};
     let secondScreenOpen = false;
+    let desktopApp = false;
 
     function syncFontSize(value) {
       const size = Math.min(120, Math.max(16, Number(value) || 42));
@@ -1916,8 +1965,10 @@ ${resetDialogHtml()}
     fontSizeInput.addEventListener('input', () => syncFontSize(fontSizeInput.value));
 
     function renderDesktop(state) {
+      desktopApp = Boolean(state.desktopApp);
       desktopSection.classList.toggle('hidden', !state.desktopApp);
       minimizeToTrayInput.checked = Boolean(state.minimizeToTray);
+      dashboardPortInput.value = state.dashboardPort || Number(location.port) || 3399;
       secondScreenEnabledInput.checked = Boolean(state.secondScreenEnabled);
       const screens = Array.isArray(state.screens) ? state.screens : [];
       const chosen = state.secondScreenMonitor || '';
@@ -2299,6 +2350,7 @@ ${resetDialogHtml()}
         minimizeToTray: minimizeToTrayInput.checked,
         secondScreenEnabled: secondScreenEnabledInput.checked,
         secondScreenMonitor: secondScreenMonitorInput.value,
+        dashboardPort: desktopApp ? Number(dashboardPortInput.value) || undefined : undefined,
         webhooks: serializeWebhooks(),
         groupPinAuth: unlockedPin,
         groupPinCurrent: pinCurrent,
@@ -2325,6 +2377,14 @@ ${resetDialogHtml()}
         return;
       }
 
+      const saved = await res.json().catch(() => ({}));
+      if (saved.restarting) {
+        const nextPort = saved.dashboardPort;
+        statusEl.textContent = 'Saved. Restarting on port ' + nextPort + '…';
+        // The desktop window reloads by itself; a browser tab follows the dashboard to its new port.
+        setTimeout(() => { location.href = location.protocol + '//' + location.hostname + ':' + nextPort + '/settings'; }, 5000);
+        return;
+      }
       statusEl.textContent = 'Saved.';
       pinCurrentInput.value = '';
       pinNewInput.value = '';
